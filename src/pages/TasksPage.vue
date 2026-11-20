@@ -1,68 +1,139 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { computed, nextTick, ref } from 'vue'
+import { storeToRefs } from 'pinia'
 import AppTabbar from '../components/AppTabbar.vue'
 import TaskCard from '../components/TaskCard.vue'
-import {
-  taskState,
-  setTaskStatus,
-  setTaskPriority
-} from '../store/tasks'
+import TaskForm from '../components/TaskForm.vue'
+import TaskListControls from '../components/TaskListControls.vue'
+import { useTasksStore } from '../store/tasks'
+import { useProjectsStore } from '../store/projects'
 import '../css/task-components.css'
+import '../css/task-form.css'
 
-const selectedStatus = ref('all')
-const selectedPriority = ref('all')
-const sortOrder = ref('default')
-const selectedTaskId = ref(null)
+const taskStore = useTasksStore()
+const projectStore = useProjectsStore()
 
-const statusOptions = [
-  { value: 'all', label: 'Усі' },
-  { value: 'todo', label: 'Заплановано' },
-  { value: 'progress', label: 'У роботі' },
-  { value: 'done', label: 'Виконано' },
-]
+const {
+  tasks,
+  visibleTasks,
+  totalTasks,
+  completedPercent,
+  searchText,
+  selectedStatus,
+  selectedPriority,
+  selectedProject,
+  sortOrder,
+  onlyIncomplete,
+  onlyWithoutDueDate,
+} = storeToRefs(taskStore)
 
-const priorityOptions = [
-  { value: 'all', label: 'Усі' },
-  { value: 'low', label: 'Низький' },
-  { value: 'medium', label: 'Середній' },
-  { value: 'high', label: 'Високий' },
-]
+const { projects, projectStats } = storeToRefs(projectStore)
 
-const filteredTasks = computed(() => {
-  const result = taskState.tasks.filter((task) => (
-    (selectedStatus.value === 'all' ||
-      task.status === selectedStatus.value) &&
-    (selectedPriority.value === 'all' ||
-      task.priority === selectedPriority.value)
-  ))
+const formVisible = ref(false)
+const editingId = ref(null)
+const formAnchor = ref(null)
+const feedback = ref('')
+const projectName = ref('')
+const projectFeedback = ref('')
 
-  const order = { low: 1, medium: 2, high: 3 }
-
-  if (sortOrder.value === 'high') {
-    result.sort((a, b) => order[b.priority] - order[a.priority])
-  }
-
-  if (sortOrder.value === 'low') {
-    result.sort((a, b) => order[a.priority] - order[b.priority])
-  }
-
-  return result
-})
-
-const selectedTask = computed(() =>
-  taskState.tasks.find((task) => task.id === selectedTaskId.value)
+const editingTask = computed(() =>
+  tasks.value.find((task) => task.id === editingId.value) ?? null
 )
 
-function handleStatusChange(payload) {
-  setTaskStatus(payload)
+const defaultProjectId = computed(() =>
+  selectedProject.value === 'all' ? 'general' : selectedProject.value
+)
+
+const currentProject = computed(() =>
+  projects.value.find((project) => project.id === selectedProject.value)
+)
+
+function createProject() {
+  const project = projectStore.addProject(projectName.value)
+
+  if (!project) {
+    projectFeedback.value =
+      'Введіть унікальну назву проєкту від 3 до 40 символів.'
+    return
+  }
+
+  projectName.value = ''
+  taskStore.resetFilters()
+  selectedProject.value = project.id
+  projectFeedback.value = `Проєкт «${project.title}» створено.`
 }
 
-function handlePriorityChange(payload) {
-  setTaskPriority(payload)
+function moveCurrentProjectToProgress() {
+  const project = currentProject.value
+  if (!project) return
+
+  const confirmed = window.confirm(
+    `Перевести всі завдання проєкту «${project.title}» у статус «У роботі»?`,
+  )
+
+  if (!confirmed) return
+
+  const changed = taskStore.moveProjectTasksToProgress(project.id)
+  projectFeedback.value = changed
+    ? `Змінено статус завдань: ${changed}.`
+    : 'Усі завдання проєкту вже мають статус «У роботі».'
 }
 
-function handleTaskSelect(payload) {
-  selectedTaskId.value = payload.id
+async function scrollToForm() {
+  await nextTick()
+  formAnchor.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+}
+
+async function createTask() {
+  editingId.value = null
+  formVisible.value = true
+  feedback.value = ''
+  await scrollToForm()
+}
+
+async function editTask(id) {
+  editingId.value = id
+  formVisible.value = true
+  feedback.value = ''
+  await scrollToForm()
+}
+
+function cancelForm() {
+  formVisible.value = false
+  editingId.value = null
+}
+
+function saveTask(data) {
+  const isEditing = editingId.value !== null
+  const saved = isEditing
+    ? taskStore.updateTask({ id: editingId.value, ...data })
+    : taskStore.addTask(data)
+
+  if (!saved) {
+    feedback.value =
+      'Не вдалося зберегти завдання. Перевірте дані форми й назву.'
+    return
+  }
+
+  feedback.value = isEditing
+    ? `Завдання «${saved.title}» оновлено.`
+    : `Завдання «${saved.title}» створено.`
+
+  cancelForm()
+  selectedStatus.value = 'all'
+  selectedPriority.value = 'all'
+}
+
+function handleDelete(id) {
+  const task = tasks.value.find((item) => item.id === id)
+  if (!task) return
+
+  const confirmed = window.confirm(`Видалити завдання «${task.title}»?`)
+  if (!confirmed || !taskStore.deleteTask(id)) return
+
+  if (editingId.value === id) cancelForm()
+
+  feedback.value = `Завдання «${task.title}» видалено.`
 }
 </script>
 
@@ -73,81 +144,86 @@ function handleTaskSelect(payload) {
     <div class="tf3-container">
       <section class="tf3-hero">
         <div class="tf3-eyebrow">TASKFLOW / TASK MANAGER</div>
-        <h1>Мої завдання</h1>
-        <p>Керуйте завданнями, статусами та пріоритетами.</p>
-      </section>
+        <h1>Керування завданнями і проєктами</h1>
+        <p>Створюйте проєкти й організовуйте завдання.</p>
 
-      <section class="tf3-filters">
-        <div class="tf3-filter-group">
-          <div class="tf3-filter-title">Фільтр за статусом</div>
-
-          <div class="tf3-filter-buttons">
-            <button
-              v-for="option in statusOptions"
-              :key="option.value"
-              type="button"
-              class="tf3-filter-button"
-              :class="{ 'is-active': selectedStatus === option.value }"
-              :aria-pressed="selectedStatus === option.value"
-              @click="selectedStatus = option.value"
-            >
-              {{ option.label }}
-            </button>
-          </div>
-        </div>
-
-        <div class="tf3-filter-group">
-          <div class="tf3-filter-title">Фільтр за пріоритетом</div>
-
-          <div class="tf3-filter-buttons">
-            <button
-              v-for="option in priorityOptions"
-              :key="option.value"
-              type="button"
-              class="tf3-filter-button"
-              :class="{ 'is-active': selectedPriority === option.value }"
-              :aria-pressed="selectedPriority === option.value"
-              @click="selectedPriority = option.value"
-            >
-              {{ option.label }}
-            </button>
-          </div>
-        </div>
-
-        <div class="tf3-filter-group">
-          <label class="tf3-filter-title" for="task-sort">
-            Сортування за пріоритетом
-          </label>
-
-          <select
-            id="task-sort"
-            v-model="sortOrder"
-            class="tf3-sort"
-          >
-            <option value="default">Початковий порядок</option>
-            <option value="high">Спочатку високий</option>
-            <option value="low">Спочатку низький</option>
-          </select>
-        </div>
-      </section>
-
-      <section
-        v-if="selectedTask"
-        class="tf3-section tf3-stat"
-        aria-live="polite"
-      >
-        <span class="tf3-stat-label">Обране завдання</span>
-        <h2 class="tf3-selected-title">{{ selectedTask.title }}</h2>
-        <p>{{ selectedTask.description }}</p>
-
-        <button
-          type="button"
-          class="tf3-action"
-          @click="selectedTaskId = null"
-        >
-          Скасувати вибір
+        <button type="button" class="tf4-new-task" @click="createTask">
+          + Додати завдання
         </button>
       </section>
+
+      <p v-if="feedback" class="tf4-feedback" role="status">
+        {{ feedback }}
+      </p>
+
+      <section v-if="formVisible" ref="formAnchor" class="tf4-form-section">
+        <TaskForm
+          :key="editingId ?? 'new'"
+          :task="editingTask"
+          :projects="projects"
+          :default-project-id="defaultProjectId"
+          @save="saveTask"
+          @cancel="cancelForm"
+        />
+      </section>
+
+      <section class="tf5-panel tf6-project-panel">
+        <h2>Мої проєкти</h2>
+
+        <form class="tf6-project-form" @submit.prevent="createProject">
+          <label for="tf6-project-name">
+            Назва нового проєкту
+            <input
+              id="tf6-project-name"
+              v-model="projectName"
+              type="text"
+              maxlength="40"
+              placeholder="Наприклад, Навчальний проєкт"
+            />
+          </label>
+          <button type="submit" class="tf5-btn">Створити проєкт</button>
+        </form>
+
+        <p v-if="projectFeedback" class="tf6-project-feedback" role="status">
+          {{ projectFeedback }}
+        </p>
+
+        <div class="tf6-project-grid">
+          <button
+            v-for="project in projects"
+            :key="project.id"
+            type="button"
+            class="tf6-project-card"
+            :aria-pressed="selectedProject === project.id"
+            @click="selectedProject = project.id"
+          >
+            <strong>{{ project.title }}</strong>
+            <span>Завдань: {{ projectStats[project.id].total }}</span>
+            <span>Виконано: {{ projectStats[project.id].completedPercent }}%</span>
+          </button>
+        </div>
+
+        <button
+          v-if="currentProject && projectStats[currentProject.id].total > 0"
+          type="button"
+          class="tf5-btn tf5-reset"
+          @click="moveCurrentProjectToProgress"
+        >
+          Перевести всі завдання проєкту в роботу
+        </button>
+      </section>
+
+      <TaskListControls
+        v-model:search="searchText"
+        v-model:status="selectedStatus"
+        v-model:priority="selectedPriority"
+        v-model:project="selectedProject"
+        v-model:sort="sortOrder"
+        v-model:only-incomplete="onlyIncomplete"
+        v-model:only-without-due-date="onlyWithoutDueDate"
+        :projects="projects"
+        @reset="taskStore.resetFilters"
+      />
 
       <section class="tf3-section">
         <div class="tf3-section-heading">
@@ -157,23 +233,37 @@ function handleTaskSelect(payload) {
           </div>
 
           <div class="tf3-counter">
-            Знайдено: {{ filteredTasks.length }}
+            Показано: {{ visibleTasks.length }} із {{ totalTasks }}
+            · Виконано всього: {{ completedPercent }}%
           </div>
         </div>
 
-        <div v-if="filteredTasks.length" class="tf3-task-grid">
+        <div v-if="totalTasks === 0" class="tf5-empty">
+          <p>Список завдань порожній. Створіть нове завдання, щоб почати.</p>
+          <button type="button" class="tf5-btn" @click="createTask">
+            Додати завдання
+          </button>
+        </div>
+
+        <div v-else-if="visibleTasks.length" class="tf3-task-grid">
           <TaskCard
-            v-for="task in filteredTasks"
+            v-for="task in visibleTasks"
             :key="task.id"
             :task="task"
-            @status-change="handleStatusChange"
-            @priority-change="handlePriorityChange"
-            @task-select="handleTaskSelect"
+            :project-title="projectStore.projectTitle(task.projectId)"
+            :editable="true"
+            @status-change="taskStore.setTaskStatus"
+            @priority-change="taskStore.setTaskPriority"
+            @edit="editTask"
+            @delete="handleDelete"
           />
         </div>
 
-        <div v-else class="tf3-empty">
-          За обраними фільтрами завдань не знайдено.
+        <div v-else class="tf5-empty">
+          <p>За поточними умовами завдань не знайдено.</p>
+          <button type="button" class="tf5-btn" @click="taskStore.resetFilters">
+            Показати всі завдання
+          </button>
         </div>
       </section>
     </div>
@@ -181,22 +271,3 @@ function handleTaskSelect(payload) {
     <AppTabbar active="tasks" />
   </f7-page>
 </template>
-
-<style scoped>
-.tf3-sort {
-  box-sizing: border-box;
-  width: 100%;
-  padding: 12px;
-  border: 1px solid #334b67;
-  border-radius: 9px;
-  background: #1e3047;
-  color: #fff;
-  font: inherit;
-}
-
-.tf3-selected-title {
-  margin: 0;
-  color: #fff;
-  font-size: 20px;
-}
-</style>

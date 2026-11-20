@@ -4,17 +4,28 @@ import StatusBadge from './StatusBadge.vue'
 import PriorityBadge from './PriorityBadge.vue'
 
 const props = defineProps({
-  task: { type: Object, required: true }
+  task: { type: Object, required: true },
+  projectTitle: { type: String, default: 'Загальні' },
+  editable: { type: Boolean, default: false },
+  selectable: { type: Boolean, default: false },
 })
 
 const emit = defineEmits([
   'status-change',
   'priority-change',
-  'task-select'
+  'edit',
+  'delete',
+  'task-select',
 ])
 
 const statusSequence = ['todo', 'progress', 'done']
 const prioritySequence = ['low', 'medium', 'high']
+
+const categoryLabels = {
+  learning: 'Навчання',
+  work: 'Робота',
+  personal: 'Особисте',
+}
 
 const statusActionText = computed(() => ({
   todo: 'Взяти в роботу',
@@ -25,8 +36,7 @@ const statusActionText = computed(() => ({
 const formattedDate = computed(() => {
   if (!props.task.dueDate) return 'Без терміну'
 
-  const date = new Date(`${props.task.dueDate}T12:00:00`)
-
+  const date = new Date(props.task.dueDate + 'T12:00:00')
   if (Number.isNaN(date.getTime())) return 'Дата не визначена'
 
   return new Intl.DateTimeFormat('uk-UA', {
@@ -53,10 +63,6 @@ function changePriority() {
     priority: prioritySequence[(index + 1) % prioritySequence.length],
   })
 }
-
-function selectTask() {
-  emit('task-select', { id: props.task.id })
-}
 </script>
 
 <template>
@@ -75,9 +81,17 @@ function selectTask() {
           <PriorityBadge :priority="task.priority" />
         </div>
 
-        <div class="tf3-meta-date">
-          Термін: {{ formattedDate }}
+        <div class="tf3-meta-item">
+          <span class="tf3-meta-label">Категорія:</span>
+          <span>{{ categoryLabels[task.category] || 'Навчання' }}</span>
         </div>
+
+        <div class="tf3-meta-item">
+          <span class="tf3-meta-label">Проєкт:</span>
+          <span>{{ projectTitle }}</span>
+        </div>
+
+        <div class="tf3-meta-date">Термін: {{ formattedDate }}</div>
       </div>
 
       <div class="tf3-card-actions">
@@ -89,20 +103,35 @@ function selectTask() {
           {{ statusActionText }}
         </button>
 
-        <button
-          type="button"
-          class="tf3-action"
-          @click="changePriority"
-        >
+        <button type="button" class="tf3-action" @click="changePriority">
           Змінити пріоритет
         </button>
 
         <button
+          v-if="selectable"
           type="button"
           class="tf3-action"
-          @click="selectTask"
+          @click="emit('task-select', { id: task.id })"
         >
           Обрати завдання
+        </button>
+
+        <button
+          v-if="editable"
+          type="button"
+          class="tf3-action"
+          @click="emit('edit', task.id)"
+        >
+          Редагувати
+        </button>
+
+        <button
+          v-if="editable"
+          type="button"
+          class="tf3-action tf5-danger"
+          @click="emit('delete', task.id)"
+        >
+          Видалити
         </button>
       </div>
     </f7-card-content>
