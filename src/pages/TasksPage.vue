@@ -7,8 +7,10 @@ import TaskForm from '../components/TaskForm.vue'
 import TaskListControls from '../components/TaskListControls.vue'
 import { useTasksStore } from '../store/tasks'
 import { useProjectsStore } from '../store/projects'
+import { persistenceState, retrySave } from '../services/persistence'
 import '../css/task-components.css'
 import '../css/task-form.css'
+import '../css/task-list.css'
 
 const taskStore = useTasksStore()
 const projectStore = useProjectsStore()
@@ -48,6 +50,22 @@ const currentProject = computed(() =>
   projects.value.find((project) => project.id === selectedProject.value)
 )
 
+const saveMessage = computed(() => {
+  if (persistenceState.status === 'loading') {
+    return 'Завантаження локальних даних…'
+  }
+
+  if (persistenceState.status === 'saving') {
+    return 'Збереження змін у IndexedDB…'
+  }
+
+  if (persistenceState.status === 'saved') {
+    return 'Усі зміни збережено в цьому браузері.'
+  }
+
+  return persistenceState.error || 'Помилка локального збереження.'
+})
+
 function createProject() {
   const project = projectStore.addProject(projectName.value)
 
@@ -74,6 +92,7 @@ function moveCurrentProjectToProgress() {
   if (!confirmed) return
 
   const changed = taskStore.moveProjectTasksToProgress(project.id)
+
   projectFeedback.value = changed
     ? `Змінено статус завдань: ${changed}.`
     : 'Усі завдання проєкту вже мають статус «У роботі».'
@@ -81,7 +100,10 @@ function moveCurrentProjectToProgress() {
 
 async function scrollToForm() {
   await nextTick()
-  formAnchor.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  formAnchor.value?.scrollIntoView({
+    behavior: 'smooth',
+    block: 'start',
+  })
 }
 
 async function createTask() {
@@ -105,6 +127,7 @@ function cancelForm() {
 
 function saveTask(data) {
   const isEditing = editingId.value !== null
+
   const saved = isEditing
     ? taskStore.updateTask({ id: editingId.value, ...data })
     : taskStore.addTask(data)
@@ -152,11 +175,34 @@ function handleDelete(id) {
         </button>
       </section>
 
+      <section
+        class="tf7-persistence"
+        :class="'tf7-persistence--' + persistenceState.status"
+        role="status"
+        aria-live="polite"
+      >
+        <strong>Локальне збереження</strong>
+        <span>{{ saveMessage }}</span>
+
+        <button
+          v-if="persistenceState.canRetry"
+          type="button"
+          class="tf5-btn"
+          @click="retrySave"
+        >
+          Повторити збереження
+        </button>
+      </section>
+
       <p v-if="feedback" class="tf4-feedback" role="status">
         {{ feedback }}
       </p>
 
-      <section v-if="formVisible" ref="formAnchor" class="tf4-form-section">
+      <section
+        v-if="formVisible"
+        ref="formAnchor"
+        class="tf4-form-section"
+      >
         <TaskForm
           :key="editingId ?? 'new'"
           :task="editingTask"
@@ -178,13 +224,20 @@ function handleDelete(id) {
               v-model="projectName"
               type="text"
               maxlength="40"
-              placeholder="Наприклад, Навчальний проєкт"
+              placeholder="Наприклад, Лабораторні"
             />
           </label>
-          <button type="submit" class="tf5-btn">Створити проєкт</button>
+
+          <button type="submit" class="tf5-btn">
+            Створити проєкт
+          </button>
         </form>
 
-        <p v-if="projectFeedback" class="tf6-project-feedback" role="status">
+        <p
+          v-if="projectFeedback"
+          class="tf6-project-feedback"
+          role="status"
+        >
           {{ projectFeedback }}
         </p>
 
@@ -199,7 +252,9 @@ function handleDelete(id) {
           >
             <strong>{{ project.title }}</strong>
             <span>Завдань: {{ projectStats[project.id].total }}</span>
-            <span>Виконано: {{ projectStats[project.id].completedPercent }}%</span>
+            <span>
+              Виконано: {{ projectStats[project.id].completedPercent }}%
+            </span>
           </button>
         </div>
 
@@ -240,6 +295,7 @@ function handleDelete(id) {
 
         <div v-if="totalTasks === 0" class="tf5-empty">
           <p>Список завдань порожній. Створіть нове завдання, щоб почати.</p>
+
           <button type="button" class="tf5-btn" @click="createTask">
             Додати завдання
           </button>
@@ -261,7 +317,12 @@ function handleDelete(id) {
 
         <div v-else class="tf5-empty">
           <p>За поточними умовами завдань не знайдено.</p>
-          <button type="button" class="tf5-btn" @click="taskStore.resetFilters">
+
+          <button
+            type="button"
+            class="tf5-btn"
+            @click="taskStore.resetFilters"
+          >
             Показати всі завдання
           </button>
         </div>
