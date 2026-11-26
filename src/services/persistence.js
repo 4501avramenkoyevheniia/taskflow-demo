@@ -1,13 +1,18 @@
 import { reactive } from 'vue'
 import { useTasksStore } from '../store/tasks'
 import { useProjectsStore } from '../store/projects'
-import { readSnapshot, writeSnapshot } from './database'
+import {
+  readSnapshot,
+  writeSnapshot,
+  deleteTaskRecord,
+} from './database'
 
 export const persistenceState = reactive({
-  status: 'loading', // loading | saving | saved | error
+  status: 'loading',
   error: '',
   canRetry: false,
   lastSavedAt: null,
+  lastOperation: '',
 })
 
 let taskStore = null
@@ -17,9 +22,9 @@ let writing = false
 let revision = 0
 let savedRevision = 0
 let lastRequestedSnapshot = ''
+let savedSnapshot = null
 let scheduled = false
 
-// JSON-серіалізація перетворює реактивні об'єкти Pinia на звичайні дані.
 function makeSnapshot() {
   return JSON.parse(JSON.stringify({
     tasks: taskStore.tasks,
@@ -28,25 +33,75 @@ function makeSnapshot() {
   }))
 }
 
-// В один момент часу виконуємо не більш як один запис в IndexedDB.
+// Шукаємо видалення одного завдання без інших змін.
+function findSingleDeletion(previous, current) {
+  if (
+    !previous ||
+    previous.tasks.length !== current.tasks.length + 1
+  ) {
+    return null
+  }
+
+  if (
+    previous.nextProjectId !== current.nextProjectId ||
+    JSON.stringify(previous.projects) !== JSON.stringify(current.projects)
+  ) {
+    return null
+  }
+
+  const currentIds = new Set(
+    current.tasks.map((task) => task.id),
+  )
+
+  const deleted = previous.tasks.filter(
+    (task) => !currentIds.has(task.id),
+  )
+
+  if (deleted.length !== 1) return null
+
+  const remaining = previous.tasks.filter(
+    (task) => task.id !== deleted[0].id,
+  )
+
+  return JSON.stringify(remaining) === JSON.stringify(current.tasks)
+    ? deleted[0].id
+    : null
+}
+
 async function flushChanges() {
   if (!enabled || writing) return
+
   writing = true
 
   try {
     while (savedRevision < revision) {
       const targetRevision = revision
       const snapshot = makeSnapshot()
+      const deletedId = findSingleDeletion(savedSnapshot, snapshot)
 
       try {
-        await writeSnapshot(snapshot)
+        if (deletedId !== null) {
+          persistenceState.lastSavedAt =
+            await deleteTaskRecord(deletedId)
+
+          persistenceState.lastOperation = 'delete'
+        } else {
+          persistenceState.lastSavedAt =
+            await writeSnapshot(snapshot)
+
+          persistenceState.lastOperation = 'snapshot'
+        }
+
+        savedSnapshot = snapshot
         savedRevision = targetRevision
-        persistenceState.lastSavedAt = new Date()
       } catch (error) {
         console.error('TaskFlow: збереження не вдалося:', error)
+
         persistenceState.status = 'error'
-        persistenceState.error = 'Зміни поки що залишилися лише в пам’яті.'
+        persistenceState.error =
+          'Зміни поки що залишилися лише в пам’яті.'
         persistenceState.canRetry = true
+
         return
       }
     }
@@ -63,10 +118,14 @@ function requestSave(force = false) {
   if (!enabled) return
 
   const fingerprint = JSON.stringify(makeSnapshot())
-  if (!force && fingerprint === lastRequestedSnapshot) return
+
+  if (!force && fingerprint === lastRequestedSnapshot) {
+    return
+  }
 
   lastRequestedSnapshot = fingerprint
   revision += 1
+
   persistenceState.status = 'saving'
   persistenceState.error = ''
   persistenceState.canRetry = false
@@ -74,9 +133,9 @@ function requestSave(force = false) {
   void flushChanges()
 }
 
-// Об'єднуємо синхронні зміни й не записуємо зміни лише у фільтрах.
 function onStoreChanged() {
   if (scheduled) return
+
   scheduled = true
 
   queueMicrotask(() => {
@@ -85,9 +144,10 @@ function onStoreChanged() {
   })
 }
 
-// Кнопка повторної спроби використовується тільки після помилки запису.
 export function retrySave() {
-  if (!enabled || persistenceState.status !== 'error') return
+  if (!enabled || persistenceState.status !== 'error') {
+    return
+  }
 
   requestSave(true)
 }
@@ -100,38 +160,54 @@ export async function initializePersistence(pinia) {
     const snapshot = await readSnapshot()
 
     if (snapshot.initialized) {
-      if (!Array.isArray(snapshot.tasks) || !Array.isArray(snapshot.projects)) {
+      if (
+        !Array.isArray(snapshot.tasks) ||
+        !Array.isArray(snapshot.projects)
+      ) {
         throw new Error('Некоректний формат локальних даних.')
       }
 
-      const calculatedNextId = Math.max(
-        0,
-        ...snapshot.projects.map((project) => {
+      // Відновлюємо час із бази, а не поточний час запуску.
+      persistenceState.lastSavedAt = snapshot.lastSavedAt
+
+      const calculatedNextId = snapshot.projects.reduce(
+        (maximum, project) => {
           const match = /^project-(\d+)$/.exec(String(project.id))
-          return match ? Number(match[1]) : 0
-        }),
+
+          return Math.max(
+            maximum,
+            match ? Number(match[1]) : 0,
+          )
+        },
+        0,
       ) + 1
 
       projectStore.$patch({
         projects: snapshot.projects,
-        nextProjectId: Number.isSafeInteger(snapshot.nextProjectId) &&
+
+        nextProjectId:
+          Number.isSafeInteger(snapshot.nextProjectId) &&
           snapshot.nextProjectId >= calculatedNextId
-          ? snapshot.nextProjectId
-          : calculatedNextId,
+            ? snapshot.nextProjectId
+            : calculatedNextId,
       })
 
-      taskStore.$patch({ tasks: snapshot.tasks })
+      taskStore.$patch({
+        tasks: snapshot.tasks,
+      })
     } else {
-      // Демонстраційні дані записуємо тільки під час першого запуску.
-      await writeSnapshot(makeSnapshot())
+      persistenceState.lastSavedAt =
+        await writeSnapshot(makeSnapshot())
+
+      persistenceState.lastOperation = 'snapshot'
     }
 
+    savedSnapshot = makeSnapshot()
+    lastRequestedSnapshot = JSON.stringify(savedSnapshot)
+
     persistenceState.status = 'saved'
-    persistenceState.lastSavedAt = new Date()
-    lastRequestedSnapshot = JSON.stringify(makeSnapshot())
     enabled = true
 
-    // Слухаємо зміни стану обох сховищ; фільтри не записуємо.
     taskStore.$subscribe(onStoreChanged, {
       detached: true,
       flush: 'sync',
@@ -143,6 +219,7 @@ export async function initializePersistence(pinia) {
     })
   } catch (error) {
     console.error('TaskFlow: IndexedDB недоступна:', error)
+
     persistenceState.status = 'error'
     persistenceState.error =
       'Не вдалося відкрити або відновити локальні дані. ' +
