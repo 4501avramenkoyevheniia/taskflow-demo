@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node worker/test/release.test.mjs",
+    "local": "npm --prefix worker run local"
   },
   "dependencies": {
     "@vue/devtools-api": "^8.2.1",

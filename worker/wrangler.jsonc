@@ -1,8 +1,10 @@
 {
-  "name": "taskflow-api",
+  "name": "taskflow-s45-01-12",
   "main": "src/index.js",
   "compatibility_date": "2026-11-26",
-  "compatibility_flags": ["nodejs_compat"],
+  "compatibility_flags": [
+    "nodejs_compat"
+  ],
   "observability": {
     "enabled": true
   },
@@ -12,5 +14,14 @@
       "database_name": "taskflow-db",
       "database_id": "ee3a992b-43ae-4ff5-bfc1-3c885c60c3b0"
     }
-  ]
+  ],
+  "assets": {
+    "directory": "../dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/api",
+      "/api/*"
+    ]
+  }
 }

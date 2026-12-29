@@ -13,9 +13,9 @@ const messages={
  'Invalid text':'Перевірте введені дані.',
  'Invalid value':'Недопустиме значення.',
 };
-export async function api(path,method='GET',data) {
+export async function api(path,method='GET',data,token=session.get()) {
  const headers={};
- const token=session.get();if(token)headers.Authorization='Bearer '+token;
+ if(token)headers.Authorization='Bearer '+token;
  if(data!==undefined)headers['Content-Type']='application/json';
  const response=await fetch('/api'+path,{method,headers,body:data===undefined?undefined:JSON.stringify(data),cache:'no-store'});
  const result=response.status===204?null:await response.json();
@@ -23,7 +23,7 @@ export async function api(path,method='GET',data) {
   const error=new Error(messages[result?.error]||result?.error||'HTTP '+response.status);
   error.status=response.status;
   // Failed credentials are not expired sessions. Only protected requests trigger logout.
-  if(response.status===401 && path!=='/auth/login' && path!=='/auth/register'){
+  if(response.status===401 && token===session.get() && path!=='/auth/login' && path!=='/auth/register'){
    window.dispatchEvent(new CustomEvent('taskflow:unauthorized',{detail:error.message}));
   }
   throw error;

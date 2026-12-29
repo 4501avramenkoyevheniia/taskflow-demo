@@ -1,24 +1,30 @@
 <script setup>
-import { onMounted,onUnmounted,ref } from 'vue';
-import { useAuthStore } from './store/auth.js';
+import {onMounted,onUnmounted,ref,watch} from 'vue';
+import {useAuthStore} from './store/auth.js';
 import AuthPage from './pages/AuthPage.vue';
 import SecureWorkspace from './pages/SecureWorkspace.vue';
-const auth=useAuthStore(),error=ref('');
+import KanbanPage from './pages/KanbanPage.vue';
+const auth=useAuthStore(),error=ref(''),view=ref('board'),checking=ref(false);
 const unauthorized=e=>auth.reset(e.detail||'Сесію завершено. Увійдіть повторно.');
-onMounted(async()=>{window.addEventListener('taskflow:unauthorized',unauthorized);try{await auth.restore();}catch(e){error.value=e.message;}});
+watch(()=>auth.user?.id,()=>{view.value='board';});
+async function restore(){checking.value=true;error.value='';try{await auth.restore();}catch(e){error.value='Не вдалося перевірити сесію. Відновіть зв’язок.';}finally{checking.value=false;}}
+async function logout(){error.value='';try{await auth.logout();}catch(e){error.value='Не вдалося завершити сесію. Відновіть зв’язок і повторіть.';}}
+onMounted(()=>{window.addEventListener('taskflow:unauthorized',unauthorized);void restore();});
 onUnmounted(()=>window.removeEventListener('taskflow:unauthorized',unauthorized));
 </script>
 <template>
- <f7-app name="TaskFlow" theme="auto">
-  <f7-view main><f7-page><f7-navbar title="TaskFlow"/>
-  <main class="secure-shell">
-   <p v-if="!auth.ready" class="auth-panel">Перевірка сесії…</p>
-   <p v-else-if="error" class="auth-panel">{{error}}. Оновіть сторінку після відновлення мережі.</p>
-   <SecureWorkspace v-else-if="auth.authenticated" :key="auth.user.id"/>
-   <AuthPage v-else/>
-  </main>
-  </f7-page></f7-view>
- </f7-app>
+ <f7-app name="TaskFlow" theme="auto"><f7-view main><f7-page><f7-navbar title="TaskFlow"/>
+ <main class="secure-shell">
+  <section v-if="checking||!auth.ready" class="auth-panel">Перевірка сесії…</section>
+  <section v-else-if="error&&!auth.authenticated" class="auth-panel"><p class="error">{{error}}</p><button class="primary" @click="restore">Повторити</button></section>
+  <template v-else-if="auth.authenticated">
+   <header class="workspace nav-workspace"><strong>{{auth.user.email}}</strong><div class="nav-actions"><button class="secondary" @click="view='board'">Дошка</button><button class="secondary" @click="view='crud'">Завдання і проєкти</button><button class="secondary" @click="logout">Вийти</button></div><p v-if="error" class="error">{{error}}</p></header>
+   <KanbanPage v-if="view==='board'" :owner="auth.user.id" :key="auth.user.id"/>
+   <SecureWorkspace v-else :key="auth.user.id"/>
+  </template>
+  <AuthPage v-else/>
+ </main>
+ </f7-page></f7-view></f7-app>
 </template>
 <style>
 .secure-shell{padding:24px 16px 40px;min-height:100%;background:#f4f6fb;color:#f5f7fa;font-family:inherit;box-sizing:border-box}
@@ -45,4 +51,6 @@ onUnmounted(()=>window.removeEventListener('taskflow:unauthorized',unauthorized)
 .secure-shell .error{background:#4c2635;color:#ffd2d9}
 .secure-shell .notice{background:#174b45;color:#bcffdf}
 @media(max-width:550px){.secure-shell .field-row{grid-template-columns:1fr}.secure-shell article{display:block}.secure-shell .row-actions{margin-top:8px}}
+</style><style>
+.secure-shell .nav-workspace{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:14px;padding:14px 20px;max-width:1250px}.nav-actions{display:flex;gap:8px;flex-wrap:wrap}.secure-shell .board-workspace{max-width:1250px}
 </style>
