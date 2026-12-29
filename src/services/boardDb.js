@@ -25,10 +25,10 @@ export async function enqueue(owner,card,status){
 export async function settle(owner,decisions,cards){
  const db=await database(),tx=db.transaction(['snapshots','outbox'],'readwrite');
  const outbox=tx.objectStore('outbox');
- for(const {edit,issue} of decisions){
+ for(const {edit,issue,issueStatus} of decisions){
   const current=await outbox.get([owner,edit.taskId]);
   if(current?.opId!==edit.opId)continue;
-  if(issue)await outbox.put({...current,issue});
+  if(issue)await outbox.put({...current,issue,issueStatus});
   else await outbox.delete([owner,edit.taskId]);
  }
  await tx.objectStore('snapshots').put({owner,cards});

@@ -11,7 +11,7 @@ export async function syncBoard(owner,token){
     decisions.push({edit});
    }catch(error){
     if(![404,409].includes(error.status))throw error;
-    decisions.push({edit,issue:error.status===409?'Статус змінився в іншій вкладці.':'Завдання більше недоступне.'});
+    decisions.push({edit,issueStatus:error.status,issue:error.status===409?'Статус змінився в іншій вкладці.':'Завдання більше недоступне.'});
    }
   }
   // A failed GET leaves the whole intention in outbox, including successful PATCH.

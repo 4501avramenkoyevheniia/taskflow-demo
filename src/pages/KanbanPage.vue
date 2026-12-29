@@ -2,12 +2,14 @@
 import {computed,ref,onMounted,onUnmounted} from 'vue';
 import {readBoard,enqueue,discard} from '../services/boardDb.js';
 import {syncBoard} from '../services/syncBoard.js';
+import {isStatusConflict} from '../services/statusConflict.js';
 import {session} from '../services/secureApi.js';
 const props=defineProps({owner:{type:String,required:true}});
 const columns=[{id:'todo',title:'Нові'},{id:'in_progress',title:'У роботі'},{id:'done',title:'Виконано'}];
 const cards=ref([]),pending=ref([]),online=ref(navigator.onLine),busy=ref(false),message=ref(''),ready=ref(false);
 const label=status=>columns.find(c=>c.id===status)?.title??status;
 const issues=computed(()=>pending.value.filter(x=>x.issue));
+const conflictCount=computed(()=>pending.value.filter(isStatusConflict).length);
 const display=computed(()=>cards.value.map(c=>{
  const edit=pending.value.find(x=>x.taskId===c.id&&!x.issue);
  return {...c,status:edit?.status??c.status,waiting:!!edit};
@@ -39,7 +41,7 @@ onUnmounted(()=>{active=false;channel?.close();window.removeEventListener('onlin
 </script>
 <template>
  <section class="workspace board-workspace">
-  <header class="board-heading"><h2>Kanban-дошка TaskFlow</h2><div class="board-controls"><span :class="online?'online':'offline'">{{online?'Онлайн':'Офлайн'}}</span><strong>Черга: {{pending.length}}</strong><button class="secondary" :disabled="busy" @click="synchronize">Синхронізувати</button></div></header>
+  <header class="board-heading"><h2>Kanban-дошка TaskFlow</h2><div class="board-controls"><span :class="online?'online':'offline'">{{online?'Онлайн':'Офлайн'}}</span><strong>Черга: {{pending.length}}</strong><strong>Конфлікти: {{conflictCount}}</strong><button class="secondary" :disabled="busy" @click="synchronize">Синхронізувати</button></div></header>
   <p v-if="message" class="notice" role="status">{{message}}</p>
   <div v-for="edit in issues" :key="edit.opId" class="error" role="alert"><strong>{{edit.title}} — {{edit.issue}}</strong><p>Ваш вибір: {{label(edit.status)}} · версія {{edit.version}}</p><button class="secondary" @click="accept(edit)">{{cards.some(c=>c.id===edit.taskId)?'Прийняти стан сервера':'Прибрати намір'}}</button></div>
   <p v-if="!ready">Читаємо дошку…</p>
